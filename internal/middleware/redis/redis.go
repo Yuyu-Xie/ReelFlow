@@ -13,7 +13,7 @@ import (
 
 type Client struct {
 	rdb       *redis.Client //Redis客户端
-	KeyPrefix string        //给所以redis key加前缀,避免冲突
+	KeyPrefix string        //给所有 redis key加前缀,避免冲突
 }
 
 const defaultKeyPrefix = "v1:"
@@ -55,18 +55,18 @@ func (c *Client) Ping(ctx context.Context) error {
 	return c.rdb.Ping(ctx).Err()
 }
 
-// Key 拼接redis key的辅助函数
-func (c *Client) Key(key string) string {
+// Key 拼接redis key的辅助函数:加前缀并格式化
+func (c *Client) Key(format string, args ...any) string {
 	prefix := ""
 	if c != nil {
 		prefix = c.KeyPrefix
 	}
-	return prefix + key
+	return prefix + fmt.Sprintf(format, args...)
 }
 
-// Keyf 用格式化字符串拼接redis key
+// Keyf 与 Key 等价,保留以兼容旧调用
 func (c *Client) Keyf(format string, args ...any) string {
-	return c.Key(fmt.Sprintf(format, args...))
+	return c.Key(format, args...)
 }
 
 // IsMiss //判断redis.Nil

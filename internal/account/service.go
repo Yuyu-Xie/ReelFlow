@@ -3,10 +3,16 @@ package account
 import (
 	"context"
 	"errors"
+	"log"
+	"strconv"
+	"time"
 
+	"github.com/Yuyu-Xie/ReelFlow/internal/auth"
 	rediscache "github.com/Yuyu-Xie/ReelFlow/internal/middleware/redis"
 
+	"github.com/go-sql-driver/mysql"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 type AccountService struct {
@@ -39,5 +45,141 @@ func (as *AccountService) CreateAccount(ctx context.Context, account *Account) e
 }
 
 //Rename
+func (as *AccountService) Rename(ctx context.Context, accountID uint, newUsername string) (string, error) {
+	if newUsername == "" {
+		return "", ErrNewUsernameRequired
+	}
 
-//Login:查用户+比对密码+签JWT
+	//签发新jwt
+	token, err := auth.GenerateToken(accountID, newUsername)
+	if err != nil {
+		return "", err
+	}
+
+	//"事务性"落库
+	if err := as.accountRepository.RenameWithToken(ctx, accountID, newUsername, token); err != nil {
+		var mysqlErr *mysql.MySQLError
+		if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
+			return "", ErrUsernameTaken
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", err
+		}
+		return "", err
+	}
+	if as.cache != nil {
+		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+
+		if err := as.cache.SetBytes(cacheCtx, as.cache.Key("account:%d", accountID), []byte(token), 24*time.Hour); err != nil {
+			log.Printf("failed to set cache: %v", err)
+		}
+	}
+	return token, nil
+}
+
+//FindByID 
+func (as *AccountService)FindByID (ctx context.Context,id uint)(*Account,error){
+	if account,err:=as.accountRepository.FindByID(ctx,id);err!=nil{
+		return nil,err
+	}else{
+		return account,nil
+	}
+}
+
+//FindByUsername
+func (as* AccountService)FindByUsername(ctx context.Context,username string)(*Account,error){
+	if account, err := as.accountRepository.FindByUsername(ctx, username); err != nil {
+		return nil, err
+	} else {
+		return account, nil
+	}
+}
+
+//Login
+func (as *AccountService) Login(ctx context.Context, username, password string) (string, string, error) {
+	account, err := as.FindByUsername(ctx, username)
+	if err != nil {
+		return "", "", err
+	}
+	//校验密码
+	if err := bcrypt.CompareHashAndPassword([]byte(account.Password), []byte(password)); err != nil {
+		return "", "", err
+	}
+	accessToken, err := auth.GenerateToken(account.ID, account.Username)
+	if err != nil {
+		return "", "", err
+	}
+	refreshToken, err := auth.GenerateRefreshToken(account.ID)
+	if err != nil {
+		return "", "", err
+	}
+	if err := as.accountRepository.Login(ctx, account.ID, accessToken, refreshToken); err != nil {
+		return "", "", err
+	}
+	if as.cache != nil {
+		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+
+		if err := as.cache.SetBytes(cacheCtx, as.cache.Key("account:%d", account.ID), []byte(accessToken), 24*time.Hour); err != nil {
+			log.Printf("failed to set cache: %v", err)
+		}
+		if err := as.cache.SetBytes(cacheCtx, as.cache.Key("account:%d:refresh", account.ID), []byte(refreshToken), 7*24*time.Hour); err != nil {
+			log.Printf("failed to set refresh cache: %v", err)
+		}
+		if err := as.cache.SetBytes(cacheCtx, as.cache.Key("refresh:%s", refreshToken), []byte(strconv.FormatUint(uint64(account.ID), 10)), 7*24*time.Hour); err != nil {
+			log.Printf("failed to set refresh lookup: %v", err)
+		}
+	}
+	return accessToken, refreshToken, nil
+}
+
+//Logout
+func (as *AccountService) Logout(ctx context.Context, accountID uint) error {
+	account, err := as.FindByID(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if account.Token == "" {
+		return nil
+	}
+	if as.cache != nil {
+		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+
+		if err := as.cache.Del(cacheCtx, as.cache.Key("account:%d", account.ID)); err != nil {
+			log.Printf("failed to del cache: %v", err)
+		}
+		if err := as.cache.Del(cacheCtx, as.cache.Key("account:%d:refresh", account.ID)); err != nil {
+			log.Printf("failed to del refresh cache: %v", err)
+		}
+		if account.RefreshToken != "" {
+			if err := as.cache.Del(cacheCtx, as.cache.Key("refresh:%s", account.RefreshToken)); err != nil {
+				log.Printf("failed to del refresh lookup: %v", err)
+			}
+		}
+	}
+	return as.accountRepository.Logout(ctx, account.ID)
+}
+//changepassword
+func (as *AccountService) ChangePassword(ctx context.Context, username, oldPassword, newPassword string) error {
+	account, err := as.FindByUsername(ctx, username)
+	if err != nil {
+		return err
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(account.Password), []byte(oldPassword)); err != nil {
+		return err
+	}
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	if err := as.accountRepository.ChangePassword(ctx, account.ID, string(passwordHash)); err != nil {
+		return err
+	}
+	if err := as.Logout(ctx, account.ID); err != nil {
+		return err
+	}
+	return nil
+}
+

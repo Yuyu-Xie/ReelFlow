@@ -22,6 +22,7 @@ func (ar *AccountRepository) CreateAccount(ctx context.Context, account *Account
 }
 
 // 改名
+//把改用户名和换token两次写库操作放在同一个事务完成
 func (ar *AccountRepository) Rename(ctx context.Context, id uint, newName string) error {
 	result := ar.db.WithContext(ctx).Model(&Account{}).Where("id=?", id).Update("username", newName)
 	if result.Error != nil {
@@ -76,6 +77,41 @@ func (ar *AccountRepository) FindByUsername(ctx context.Context, username string
 }
 
 //登录
+func (ar *AccountRepository) Login(ctx context.Context, id uint, token, refreshToken string) error {
+	if err := ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", id).Updates(map[string]interface{}{"token": token, "refresh_token": refreshToken}).Error; err != nil {
+		return err
+	}
+	return nil
+}
+
+
 //登出
+func (ar *AccountRepository) Logout(ctx context.Context, id uint) error {
+	if err := ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", id).Updates(map[string]interface{}{"token": "", "refresh_token": ""}).Error; err != nil {
+		return err
+	}
+	return nil
+}
+
+
 //更新头像
+func (ar *AccountRepository) UpdateAvatar(ctx context.Context, accountID uint, avatarURL string) error {
+	return ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", accountID).Update("avatar_url", avatarURL).Error
+}
+
 //更新令牌
+func (ar *AccountRepository) UpdateToken(ctx context.Context, id uint, token string) error {
+	return ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", id).Update("token", token).Error
+}
+
+func (ar *AccountRepository) UpdateFields(ctx context.Context, id uint, updates map[string]interface{}) error {
+	return ar.db.WithContext(ctx).Model(&Account{}).Where("id = ?", id).Updates(updates).Error
+}
+
+func (ar *AccountRepository) FindAll(ctx context.Context) ([]*Account, error) {
+	var accounts []*Account
+	if err := ar.db.WithContext(ctx).Find(&accounts).Error; err != nil {
+		return nil, err
+	}
+	return accounts, nil
+}
