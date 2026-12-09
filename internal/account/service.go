@@ -3,10 +3,13 @@ package account
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/Yuyu-Xie/ReelFlow/internal/apierror"
 	"github.com/Yuyu-Xie/ReelFlow/internal/auth"
 	rediscache "github.com/Yuyu-Xie/ReelFlow/internal/middleware/redis"
 
@@ -183,3 +186,78 @@ func (as *AccountService) ChangePassword(ctx context.Context, username, oldPassw
 	return nil
 }
 
+//UpdateAvatar
+func (as *AccountService) UpdateAvatar(ctx context.Context, accountID uint, avatarURL string) error {
+	return as.accountRepository.UpdateAvatar(ctx, accountID, avatarURL)
+}
+
+//FindAll
+func (as *AccountService) FindAll(ctx context.Context) ([]*Account, error) {
+	return as.accountRepository.FindAll(ctx)
+}
+
+//UpdateProfile
+func (as *AccountService) UpdateProfile(ctx context.Context, accountID uint, req *UpdateProfileRequest) error {
+	updates := map[string]interface{}{}
+	if req.Bio != "" {
+		updates["bio"] = strings.TrimSpace(req.Bio)
+	}
+	if req.AvatarURL != "" {
+		updates["avatar_url"] = strings.TrimSpace(req.AvatarURL)
+	}
+	if len(updates) == 0 {
+		return fmt.Errorf("%w: nothing to update", apierror.ErrValidation)
+	}
+	return as.accountRepository.UpdateFields(ctx, accountID, updates)
+}
+
+//refreshAccessToken
+//客户端拿一个refreshtoken过来,服务端验证有效后,发一个新的accesstoken给客户端,同时返回这个账号的ID和用户名,用户不用重新输密码登录
+func (as *AccountService) RefreshAccessToken(ctx context.Context, refreshToken string) (string, uint, string, error) {
+	if refreshToken == "" {
+		return "", 0, "", errors.New("refresh token is empty")
+	}
+	if as.cache != nil {
+		cacheCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		//账号ID
+		b, err := as.cache.GetBytes(cacheCtx, as.cache.Key("refresh:%s", refreshToken))
+		if err == nil {
+			idStr := string(b)
+			id, parseErr := strconv.ParseUint(idStr, 10, 64)
+			if parseErr == nil {
+				account, err := as.FindByID(ctx, uint(id))
+				if err == nil && account != nil && account.RefreshToken == refreshToken {
+					newToken, err := auth.GenerateToken(account.ID, account.Username)
+					if err != nil {
+						return "", 0, "", err
+					}
+					if err := as.accountRepository.UpdateToken(ctx, account.ID, newToken); err != nil {
+						return "", 0, "", err
+					}
+					if err := as.cache.SetBytes(cacheCtx, as.cache.Key("account:%d", account.ID), []byte(newToken), 24*time.Hour); err != nil {
+						log.Printf("failed to set cache: %v", err)
+					}
+					return newToken, account.ID, account.Username, nil
+				}
+			}
+		}
+	}
+	accounts, err := as.FindAll(ctx)
+	if err != nil {
+		return "", 0, "", err
+	}
+	for _, acc := range accounts {
+		if acc.RefreshToken == refreshToken {
+			newToken, err := auth.GenerateToken(acc.ID, acc.Username)
+			if err != nil {
+				return "", 0, "", err
+			}
+			if err := as.accountRepository.UpdateToken(ctx, acc.ID, newToken); err != nil {
+				return "", 0, "", err
+			}
+			return newToken, acc.ID, acc.Username, nil
+		}
+	}
+	return "", 0, "", errors.New("invalid refresh token")
+}

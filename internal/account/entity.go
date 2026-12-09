@@ -66,7 +66,7 @@ type UpdateProfileRequest struct { //修改个人资料
 	Bio       string `json:"bio,omitempty"`
 }
 
-type RefreshTokenRequest struct {
+type RefreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
