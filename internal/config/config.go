@@ -7,3 +7,11 @@ type RedisConfig struct {
 	Password string
 	DB       int
 }
+
+// RabbitMQConfig RabbitMQ 连接配置
+type RabbitMQConfig struct {
+	Host     string
+	Port     int
+	Username string
+	Password string
+}

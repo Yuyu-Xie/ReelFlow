@@ -42,6 +42,7 @@ func JWTAuth(accountRepo *account.AccountRepository,cache *rediscache.Client)gin
 func SoftJWTAuth(accountRepo *account.AccountRepository, cache *rediscache.Client) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
+		//宽松,与JWT区别:这里放行
 		if authHeader == "" {
 			c.Next()
 			return
@@ -93,6 +94,7 @@ func check(c*gin.Context,claims *auth.Claims,tokenString string,accountRepo *acc
 		return
 	}
 
+	//cache没配置:cache==nil
 	if cache != nil {
 		cacheCtx, cancel := context.WithTimeout(c.Request.Context(), 50*time.Millisecond)
 		defer cancel()
@@ -102,6 +104,7 @@ func check(c*gin.Context,claims *auth.Claims,tokenString string,accountRepo *acc
 		}
 	}
 
+	//放行
 	c.Set("accountID", claims.AccountID)
 	c.Set("username", claims.Username)
 	c.Next()
