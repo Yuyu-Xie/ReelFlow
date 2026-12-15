@@ -19,6 +19,7 @@ func NewSocialService(repo *SocialRepository, accountrepo *account.AccountReposi
 	return &SocialService{repo: repo, accountrepo: accountrepo, socialMQ: socialMQ, cache: cache}
 }
 
+//关注
 func (s *SocialService) Follow(ctx context.Context, social *Social) error {
 	_, err := s.accountrepo.FindByID(ctx, social.FollowerID)
 	if err != nil {
@@ -39,15 +40,15 @@ func (s *SocialService) Follow(ctx context.Context, social *Social) error {
 		return errors.New("already followed")
 	}
 
-	// 先写 DB，确保数据持久化
+	// 1.先写 DB，确保数据持久化
 	if err := s.repo.Follow(ctx, social); err != nil {
 		return err
 	}
 
-	// DB 成功后，失效该用户的关注列表缓存
+	// 2.DB 成功后，失效该用户的关注列表缓存
 	s.invalidateFollowingFeedCache(context.Background(), social.FollowerID)
 
-	// 最后发 MQ（用于通知），失败只记日志不影响业务
+	// 3.最后发 MQ（用于通知），失败只记日志不影响业务
 	if s.socialMQ != nil {
 		if err := s.socialMQ.Follow(ctx, social.FollowerID, social.VloggerID); err != nil {
 			log.Printf("social MQ Follow 发布失败: %v", err)
@@ -56,6 +57,7 @@ func (s *SocialService) Follow(ctx context.Context, social *Social) error {
 	return nil
 }
 
+//取关
 func (s *SocialService) Unfollow(ctx context.Context, social *Social) error {
 	_, err := s.accountrepo.FindByID(ctx, social.FollowerID)
 	if err != nil {
@@ -90,6 +92,7 @@ func (s *SocialService) Unfollow(ctx context.Context, social *Social) error {
 	return nil
 }
 
+//失效缓存：删除accountID这个用户的关注流列表缓存
 func (s *SocialService) invalidateFollowingFeedCache(ctx context.Context, accountID uint) {
 	if s.cache == nil {
 		return
@@ -100,6 +103,7 @@ func (s *SocialService) invalidateFollowingFeedCache(ctx context.Context, accoun
 	}
 }
 
+//所有粉丝
 func (s *SocialService) GetAllFollowers(ctx context.Context, VloggerID uint) ([]*account.Account, error) {
 	_, err := s.accountrepo.FindByID(ctx, VloggerID)
 	if err != nil {
@@ -108,6 +112,7 @@ func (s *SocialService) GetAllFollowers(ctx context.Context, VloggerID uint) ([]
 	return s.repo.GetAllFollowers(ctx, VloggerID)
 }
 
+//所有关注了的人
 func (s *SocialService) GetAllVloggers(ctx context.Context, FollowerID uint) ([]*account.Account, error) {
 	_, err := s.accountrepo.FindByID(ctx, FollowerID)
 	if err != nil {

@@ -57,6 +57,7 @@ func DeclareTopic(ch *amqp.Channel, exchange string, queue string, bindingKey st
 		return errors.New("exchange/queue/bindingKey is required")
 	}
 
+	//声明topic类型的交换机
 	if err := ch.ExchangeDeclare(
 		exchange,
 		"topic",
@@ -69,18 +70,20 @@ func DeclareTopic(ch *amqp.Channel, exchange string, queue string, bindingKey st
 		return err
 	}
 
+	//声明队列并挂上死信交换机
 	q, err := ch.QueueDeclare(
 		queue,
 		true,
 		false,
 		false,
 		false,
-		amqp.Table{"x-dead-letter-exchange": DLXExchange},
+		amqp.Table{"x-dead-letter-exchange": DLXExchange},//指定该队列的死信交换机
 	)
 	if err != nil {
 		return err
 	}
 
+	//绑定队列到交换机
 	if err := ch.QueueBind(
 		q.Name,
 		bindingKey,
@@ -90,6 +93,7 @@ func DeclareTopic(ch *amqp.Channel, exchange string, queue string, bindingKey st
 	); err != nil {
 		return err
 	}
+	//声明死信相关资源
 	if err := DeclareDLX(ch, queue); err != nil {
 		log.Printf("DLX declare failed for %s: %v", queue, err)
 	}

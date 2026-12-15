@@ -12,14 +12,15 @@ type SocialMQ struct{
 }
 
 const(
-	socialExchange="social.events"
-	socialQueue="social.events"
-	socialBindingKey="social.*"
+	socialExchange="social.events" //交换机名称
+	socialQueue="social.events" //队列名称
+	socialBindingKey="social.*" //Binding Key
 
-	socialFollowRK="social.follow"
-	socialUnfollowRK="social.unfollow"
+	socialFollowRK="social.follow" //关注事件使用的Routing Key
+	socialUnfollowRK="social.unfollow" //取关事件使用的Routing Key
 )
 
+//一条 社交事件 消息
 type SocialEvent struct{
 	EventID string `json:"event_id"`
 	Action     string    `json:"action"`
@@ -43,10 +44,12 @@ func NewSocialMQ(base *RabbitMQ) (*SocialMQ, error) {
 	return &SocialMQ{ch: ch}, nil
 }
 
+//关注
 func (s *SocialMQ) Follow(ctx context.Context, followerID, vloggerID uint) error {
 	return s.publish(ctx, "follow", socialFollowRK, followerID, vloggerID)
 }
 
+//取关
 func (s *SocialMQ) UnFollow(ctx context.Context, followerID, vloggerID uint) error {
 	return s.publish(ctx, "unfollow", socialUnfollowRK, followerID, vloggerID)
 }
