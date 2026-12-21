@@ -2,9 +2,12 @@ package redis
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/Yuyu-Xie/ReelFlow/internal/config"
 
@@ -75,6 +78,60 @@ func IsMiss(err error) bool {
 }
 
 //randToken 生成随机令牌,做锁的持有者标识
+func randToken(n int)(string,error){
+	b:=make([]byte,n)
+	if _,err:=rand.Read(b);err!=nil{
+		return "",err
+	}
+	return hex.EncodeToString(b),nil
+}
 //Lock 加锁
+func (c *Client) Lock(ctx context.Context, key string, ttl time.Duration) (token string, ok bool, err error) {
+	if c == nil || c.rdb == nil {
+		return "", false, nil
+	}
+	token, err = randToken(16)
+	if err != nil {
+		return "", false, err
+	}
+	ok, err = c.rdb.SetNX(ctx, key, token, ttl).Result()
+	return token, ok, err
+}
+
+
 //UnLock 解锁
+var unlockScript = redis.NewScript(`
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+else
+  return 0
+end
+`)
+
+var incrementWithExpireScript = redis.NewScript(`
+local count = redis.call("INCR", KEYS[1])
+if count == 1 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+end
+return count
+`)
+
+func (c *Client) Unlock(ctx context.Context, key string, token string) error {
+	if c == nil || c.rdb == nil {
+		return nil
+	}
+	_, err := unlockScript.Run(ctx, c.rdb, []string{key}, token).Result()
+	return err
+}
 //IncrementWithExpire 自增计数器
+func (c *Client) IncrementWithExpire(ctx context.Context, key string, expire time.Duration) (int64, error) {
+	if c == nil || c.rdb == nil {
+		return 0, nil
+	}
+	return incrementWithExpireScript.Run(
+		ctx,
+		c.rdb,
+		[]string{key},
+		expire.Milliseconds(),
+	).Int64()
+}
